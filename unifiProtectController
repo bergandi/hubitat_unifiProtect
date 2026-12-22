@@ -18,6 +18,7 @@ limitations under the License.
 
 Change history:
 
+1.4.11 - bergandi - Bugfix for UniFi OS Set-Cookie parsing in updateAuthTokensStore() (ignore auxiliary cookies such as LOCAL_UBIC_AUTH)
 1.4.10 - almulder - Optional Protect API key, used by cameras for full-resolution snapshots via the official integration API
 1.4.9 - almulder - Bugfix for "MethodPointerExpression is not allowed" save error on newer Hubitat firmware.  httpExec() now calls httpGet/httpPost/httpPatch directly
 1.4.7 - tomw - Bugfixes for missing smart detect events
@@ -249,31 +250,47 @@ def csrfTokenNameToSend()
 def updateAuthTokensStore(resp)
 {
     if(resp)
-    {
+	{
         resp?.getHeaders()?.each
         {
-            //logDebug("header: ${it.getName()} == ${it.getValue()}")
-            
+		    //logDebug("header: ${it.getName()} == ${it.getValue()}")
+
             if(it.getName()?.toString()?.toUpperCase() == csrfTokenNameToMatch())
-            {
-                setCsrf(it.getValue())
+			{
+			    setCsrf(it.getValue())
             }
-            
-            if(it.getName()?.toString() == "Set-Cookie")
-            {
-                setCookie(it.getValue()?.split(';')[0])
-                
-                // extract the expiration time from the cookie
-                def rawToken = it.getValue()?.split('=')[1]
-                
-                //setExpir(new groovy.json.JsonSlurper().parseText(new String(rawToken?.tokenize(".")?.getAt(1)?.decodeBase64()))?.exp)
-                // Use `iat` instead, because some newer UniFi OS JWT reponses don't seen to have `exp`.
-                //  Assumption is that the token is valid for 60 minutes.
-                setExpir(new groovy.json.JsonSlurper().parseText(new String(rawToken?.tokenize(".")?.getAt(1)?.decodeBase64()))?.iat + (60 * 60))
-                
-                // schedule next refreshCookie 10 minutes before expiration
-                def now = ((new Date().getTime()) / 1000).toInteger()
-                runIn((getExpir() - now) - (60 * 10), reinitialize)
+
+            if(it.getName()?.toString()?.equalsIgnoreCase("Set-Cookie"))
+		    {
+			    def cookiePair = it.getValue()?.split(';')?.getAt(0)?.trim()
+				if(cookiePair?.startsWith("TOKEN=") || cookiePair?.startsWith("UOS_TOKEN="))
+				{
+				    def parts = cookiePair.split('=', 2)
+					def rawToken = parts.size() > 1 ? parts[1] : null
+					def jwtParts = rawToken?.tokenize(".")
+					def jwtPayload = (jwtParts && jwtParts.size() > 1) ? jwtParts[1] : null
+
+                    if(jwtPayload)
+					{
+					    setCookie(cookiePair)
+						def decoded = new String(jwtPayload.decodeBase64())
+						def json = new groovy.json.JsonSlurper().parseText(decoded)
+						def expTime = json?.exp ?: ((json?.iat ?: (((new Date().getTime()) / 1000).toInteger())) + (60 * 60))
+						setExpir(expTime)
+
+                        // schedule next refreshCookie 10 minutes before expiration
+						def now = ((new Date().getTime()) / 1000).toInteger()
+						def delay = Math.max(60, (getExpir() - now) - (60 * 10))
+						runIn(delay, "reinitialize")
+					}
+                    else if(rawToken)
+					{
+					    setCookie(cookiePair)
+						def now = ((new Date().getTime()) / 1000).toInteger()
+						setExpir(now + (60 * 60))
+						runIn(50 * 60, "reinitialize")
+					}
+                }
             }
         }
     }
