@@ -18,6 +18,7 @@ limitations under the License.
 
 Change history:
 
+1.4.12 - bergandi - Added Sensor and PresenceSensor capabilities for authentication/connection alerts
 1.4.11 - bergandi - Bugfix for UniFi OS Set-Cookie parsing in updateAuthTokensStore() (ignore auxiliary cookies such as LOCAL_UBIC_AUTH)
 1.4.10 - almulder - Optional Protect API key, used by cameras for full-resolution snapshots via the official integration API
 1.4.9 - almulder - Bugfix for "MethodPointerExpression is not allowed" save error on newer Hubitat firmware.  httpExec() now calls httpGet/httpPost/httpPatch directly
@@ -48,6 +49,8 @@ metadata
     {
         capability "Initialize"
         capability "Refresh"
+		capability "Sensor"
+		capability "PresenceSensor"
         
         command "createChildDevices"
         command "deleteChildDevices"
@@ -305,11 +308,13 @@ def refreshCookie()
         login()
         
         sendEvent(name: "commStatus", value: "good")
+		sendEvent(name: "presence", "present")
     }
     catch (Exception e)
     {
         logDebug("refreshCookie() failed: ${e.message}")
         sendEvent(name: "commStatus", value: "error")
+		sendEvent(name: "presence", "not present")
         
         throw(e)
     }
