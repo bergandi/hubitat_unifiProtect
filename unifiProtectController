@@ -253,46 +253,44 @@ def csrfTokenNameToSend()
 def updateAuthTokensStore(resp)
 {
     if(resp)
-	{
+    {
         resp?.getHeaders()?.each
         {
-		    //logDebug("header: ${it.getName()} == ${it.getValue()}")
-
             if(it.getName()?.toString()?.toUpperCase() == csrfTokenNameToMatch())
-			{
-			    setCsrf(it.getValue())
+            {
+                setCsrf(it.getValue())
             }
 
             if(it.getName()?.toString()?.equalsIgnoreCase("Set-Cookie"))
-		    {
-			    def cookiePair = it.getValue()?.split(';')?.getAt(0)?.trim()
-				if(cookiePair?.startsWith("TOKEN=") || cookiePair?.startsWith("UOS_TOKEN="))
-				{
-				    def parts = cookiePair.split('=', 2)
-					def rawToken = parts.size() > 1 ? parts[1] : null
-					def jwtParts = rawToken?.tokenize(".")
-					def jwtPayload = (jwtParts && jwtParts.size() > 1) ? jwtParts[1] : null
+            {
+                def cookiePair = it.getValue()?.split(';')?.getAt(0)?.trim()
+                if(cookiePair?.startsWith("TOKEN=") || cookiePair?.startsWith("UOS_TOKEN="))
+                {
+                    def parts = cookiePair.split('=', 2)
+                    def rawToken = parts.size() > 1 ? parts.getAt(1) : null
+                    def jwtParts = rawToken?.tokenize(".")
+                    def jwtPayload = (jwtParts && jwtParts.size() > 1) ? jwtParts.getAt(1) : null
 
                     if(jwtPayload)
-					{
-					    setCookie(cookiePair)
-						def decoded = new String(jwtPayload.decodeBase64())
-						def json = new groovy.json.JsonSlurper().parseText(decoded)
-						def expTime = json?.exp ?: ((json?.iat ?: (((new Date().getTime()) / 1000).toInteger())) + (60 * 60))
-						setExpir(expTime)
+                    {
+                        setCookie(cookiePair)
+                        def decoded = new String(jwtPayload.decodeBase64())
+                        def json = new groovy.json.JsonSlurper().parseText(decoded)
+                        def expTime = json?.exp ?: ((json?.iat ?: (((new Date().getTime()) / 1000).toInteger())) + (60 * 60))
+                        setExpir(expTime)
 
                         // schedule next refreshCookie 10 minutes before expiration
-						def now = ((new Date().getTime()) / 1000).toInteger()
-						def delay = Math.max(60, (getExpir() - now) - (60 * 10))
-						runIn(delay, "reinitialize")
-					}
+                        def now = ((new Date().getTime()) / 1000).toInteger()
+                        def delay = Math.max(60, (getExpir() - now) - (60 * 10))
+                        runIn(delay, "reinitialize")
+                    }
                     else if(rawToken)
-					{
-					    setCookie(cookiePair)
-						def now = ((new Date().getTime()) / 1000).toInteger()
-						setExpir(now + (60 * 60))
-						runIn(50 * 60, "reinitialize")
-					}
+                    {
+                        setCookie(cookiePair)
+                        def now = ((new Date().getTime()) / 1000).toInteger()
+                        setExpir(now + (60 * 60))
+                        runIn(50 * 60, "reinitialize")
+                    }
                 }
             }
         }
@@ -302,22 +300,30 @@ def updateAuthTokensStore(resp)
 def refreshCookie()
 {
     sendEvent(name: "commStatus", value: "unknown")
-    
+
     try
-    {
-        login()
-        
+	{
+	    setCookie(null)
+		login()
+
+		if(!getCookie())
+	    {
+		    throw new Exception("Authentication succeeded but no session cookie was returned")
+		}
+
         sendEvent(name: "commStatus", value: "good")
-		sendEvent(name: "presence", "present")
-    }
+		sendEvent(name: "presence", value: "present")
+	}
     catch (Exception e)
-    {
-        logDebug("refreshCookie() failed: ${e.message}")
-        sendEvent(name: "commStatus", value: "error")
-		sendEvent(name: "presence", "not present")
-        
-        throw(e)
-    }
+	{
+	    logDebug("refreshCookie() failed: ${e.message}")
+		sendEvent(name: "commStatus", value: "error")
+		sendEvent(name: "presence", value: "not present")
+
+
+		throw(e)
+
+	}
 }
 
 def manageChildDevice(it)
