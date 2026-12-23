@@ -18,6 +18,7 @@ limitations under the License.
 
 Change history:
 
+1.4.13 - bergandi - Added 5-minute backoff for HTTP 429 rate limits and synced presence status across connection handlers
 1.4.12 - bergandi - Added Sensor and PresenceSensor capabilities for authentication/connection alerts
 1.4.11 - bergandi - Bugfix for UniFi OS Set-Cookie parsing in updateAuthTokensStore() (ignore auxiliary cookies such as LOCAL_UBIC_AUTH)
 1.4.10 - almulder - Optional Protect API key, used by cameras for full-resolution snapshots via the official integration API
@@ -45,12 +46,12 @@ Change history:
 
 metadata
 {
-    definition(name: "UniFi Protect Controller", namespace: "tomw", author: "tomw", importUrl: "")
+    definition(name: "UniFi Protect Controller", namespace: "tomw", author: "tomw", importUrl: "https://raw.githubusercontent.com/bergandi/hubitat_unifiProtect/main/unifiProtectController")
     {
         capability "Initialize"
         capability "Refresh"
-		capability "Sensor"
-		capability "PresenceSensor"
+        capability "Sensor"
+        capability "PresenceSensor"
         
         command "createChildDevices"
         command "deleteChildDevices"
@@ -105,14 +106,16 @@ def initialize()
         refreshCookie()
         refresh()
 
-        runIn(5, openEventSocket)
+        runIn(5, "openEventSocket")
         
         sendEvent(name: "commStatus", value: "good")
+        sendEvent(name: "presence", value: "present")
     }
     catch (Exception e)
     {
         logDebug("initialize() failed: ${e.message}")
         sendEvent(name: "commStatus", value: "error")
+        sendEvent(name: "presence", value: "not present")
         
         reinitialize()
     }
@@ -302,28 +305,32 @@ def refreshCookie()
     sendEvent(name: "commStatus", value: "unknown")
 
     try
-	{
-	    setCookie(null)
-		login()
+    {
+        setCookie(null)
+        login()
 
-		if(!getCookie())
-	    {
-		    throw new Exception("Authentication succeeded but no session cookie was returned")
-		}
+        if(!getCookie())
+        {
+            throw new Exception("Authentication succeeded but no session cookie was returned")
+        }
 
         sendEvent(name: "commStatus", value: "good")
-		sendEvent(name: "presence", value: "present")
-	}
+        sendEvent(name: "presence", value: "present")
+    }
     catch (Exception e)
-	{
-	    logDebug("refreshCookie() failed: ${e.message}")
-		sendEvent(name: "commStatus", value: "error")
-		sendEvent(name: "presence", value: "not present")
+    {
+        logDebug("refreshCookie() failed: ${e.message}")
+        sendEvent(name: "commStatus", value: "error")
+        sendEvent(name: "presence", value: "not present")
 
+        if(e.message?.contains("429"))
+        {
+            logDebug("Rate limited (429) by UniFi OS; backing off for 5 minutes.")
+            state.reconnectDelay = 300
+        }
 
-		throw(e)
-
-	}
+        throw(e)
+    }
 }
 
 def manageChildDevice(it)
@@ -373,8 +380,9 @@ def webSocketStatus(String message)
     if(message.startsWith("status: open"))
     {        
         sendEvent(name: "commStatus", value: "good")
+        sendEvent(name: "presence", value: "present")
         
-        state.reconnectDelay = 1
+        state.reconnectDelay = 15
         setWasExpectedClose(false)
         
         return
@@ -394,7 +402,8 @@ def webSocketStatus(String message)
     }
     else if(message.startsWith("failure:"))
     {
-        sendEvent(name: "commStatus", value: "error")        
+        sendEvent(name: "commStatus", value: "error")
+        sendEvent(name: "presence", value: "not present")
         reinitialize()
         
         return
@@ -404,14 +413,21 @@ def webSocketStatus(String message)
 def reinitialize()
 {
     // thanks @ogiewon for the example
+    def reconnectDelay
+    if(state.reconnectDelay && state.reconnectDelay >= 300)
+    {
+        reconnectDelay = Math.min(state.reconnectDelay, 600)
+        state.reconnectDelay = reconnectDelay * 2
+    }
+    else
+    {
+        // first delay is 30 seconds, doubles every time up to 600s
+        def delayCalc = (state.reconnectDelay ?: 15) * 2
+        reconnectDelay = delayCalc <= 600 ? delayCalc : 600
+        state.reconnectDelay = reconnectDelay
+    }
     
-    // first delay is 2 seconds, doubles every time
-    def delayCalc = (state.reconnectDelay ?: 1) * 2    
-    // upper limit is 600s
-    def reconnectDelay = delayCalc <= 600 ? delayCalc : 600
-    
-    state.reconnectDelay = reconnectDelay
-    runIn(reconnectDelay, initialize)
+    runIn(reconnectDelay, "initialize")
 }
 
 def openEventSocket()
@@ -425,6 +441,7 @@ def openEventSocket()
     {
         logDebug("error: ${e.message}")
         sendEvent(name: "commStatus", value: "error")
+        sendEvent(name: "presence", value: "not present")
     }
 }
 
@@ -585,6 +602,7 @@ def readBootstrap()
         }
         
         sendEvent(name: "commStatus", value: "good")
+        sendEvent(name: "presence", value: "present")
         
         return subBootstrap
     }
@@ -592,6 +610,7 @@ def readBootstrap()
     {
         logDebug("readBootstrap() failed: ${e.message}")
         sendEvent(name: "commStatus", value: "error")
+        sendEvent(name: "presence", value: "not present")
         
         throw(e)
     }
